@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
-<!-- APP_BUILD:2026-10-01-05 (no borrar esta línea: la usa la actualización automática) -->
+<!-- APP_BUILD:2026-11-27-01 (no borrar esta línea: la usa la actualización automática) -->
 <title>Almacén v11-FIX4-17abr</title>
 
 <!-- PWA: permite "Añadir a pantalla de inicio" en el móvil para que el SGA se abra como
@@ -11854,7 +11854,8 @@ function intentarSaltoPedido(raw){
       }
       abrirModalResolverEscaneo(raw);
     } else {
-      alert(`Ese código coincide con ${candidatos.length} pedidos distintos — no se puede saltar automáticamente. Escribe algo más concreto.`);
+      const lista = candidatos.slice(0,5).map(o=>`• ${o.id} · ${o.channel||''} · ${o.status||''}`).join('\n');
+      alert(`Ese código (${raw}) coincide con ${candidatos.length} pedidos distintos — no se puede saltar automáticamente:\n\n${lista}\n\nAbre el pedido tocando su tarjeta en la lista.`);
     }
     return;
   }
