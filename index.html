@@ -11822,10 +11822,16 @@ function intentarSaltoPedido(raw){
   // es ir a ESE pedido concreto — normalmente ya validado, porque la etiqueta de envío se
   // genera después de validar — así que el filtro "Por preparar" de la lista no debe
   // impedir el salto.
-  const candidatos = (state.orders||[]).filter(o=>{
+  let candidatos = (state.orders||[]).filter(o=>{
     const text = `${o.id} ${o.channel} ${o.customer}`.toLowerCase();
     return text.includes(q);
   });
+  // Si uno de ellos es EXACTAMENTE el código escaneado, se va a ese (27/11/2026): el web
+  // 47439 también aparece dentro del Amazon 405-3947439-2831531 y salía "coincide con 2".
+  if(candidatos.length > 1){
+    const exactos = candidatos.filter(o=>String(o.id).toLowerCase() === q);
+    if(exactos.length === 1) candidatos = exactos;
+  }
   if(candidatos.length !== 1){
     // Limpiar SIEMPRE, aunque falle — así un escaneo fallido nunca se queda pegado al
     // siguiente intento (era justo lo que pasaba antes: un "0" suelto de un escaneo
