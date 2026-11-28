@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
-<!-- APP_BUILD:2026-11-27-01 (no borrar esta línea: la usa la actualización automática) -->
+<!-- APP_BUILD:2026-11-28-01 (no borrar esta línea: la usa la actualización automática) -->
 <title>Almacén v11-FIX4-17abr</title>
 
 <!-- PWA: permite "Añadir a pantalla de inicio" en el móvil para que el SGA se abra como
@@ -2608,6 +2608,7 @@ function markLoaded(){
   if(settingsLoaded && navesLoaded && catalogLoaded && inventoryLoaded && ordersLoaded){
     syncReady = true;
     backfillNamesFromInventory();
+    setTimeout(()=>window.__restaurarPedidoAbierto?.(), 300);
     // FALLO ENCONTRADO (01/10/2026): markLoaded() se llama desde CADA callback onSnapshot,
     // es decir, con CADA escritura en Firestore de cualquier colección (catalog/inventory/
     // orders/naves/settings) — y durante una importación grande (los ~500 artículos del
@@ -11446,11 +11447,73 @@ window.addEventListener('popstate', e=>{
 window.addEventListener('popstate', e=>{
   const det = $('#orderDetail');
   if(det && det.classList.contains('mobile-open')){
+    window.__causaSalidaPedido = 'atras';
     det.classList.remove('mobile-open');
     // No navegar más atrás
     history.pushState(e.state, '', location.href);
   }
 });
+
+// ── Pedido abierto en móvil: recordarlo, reabrirlo tras una recarga y registrar salidas (28/11/2026) ──
+// Almacén: "en pedidos con varias líneas, a veces, al validar una se sale y hay que volver a entrar".
+// El código de validar no cierra el pedido; lo más probable es que el móvil recargue la página
+// (pantalla apagada, cambio de app, versión nueva) y el SGA no recordaba qué pedido estaba abierto.
+// 1) Se guarda en el móvil el pedido abierto; si la página se recarga y sigue sin terminar, se reabre.
+// 2) Cada salida de un pedido sin terminar queda apuntada en diagPicking con su causa, para saberlo seguro.
+(function(){
+  const CLAVE = 'sgaPedidoAbierto';
+  const leer = ()=>{ try{ return JSON.parse(localStorage.getItem(CLAVE) || 'null'); }catch(e){ return null; } };
+  const guardar = v=>{ try{ v ? localStorage.setItem(CLAVE, JSON.stringify(v)) : localStorage.removeItem(CLAVE); }catch(e){} };
+  const sinTerminar = id=>{ const o = (state.orders||[]).find(x=>x.id===id); return !!o && ['pending','picking'].includes(o.status); };
+  const registrar = datos=>{
+    try{
+      setDoc(doc(collection(db, 'warehouses', WAREHOUSE_ID, 'diagPicking')), {
+        ...datos, usuario: currentEmail || null, ancho: window.innerWidth,
+        build: obtenerAppBuildActual(), cuando: new Date().toISOString(), ts: serverTimestamp(),
+      }).catch(err=>console.warn('[diagPicking] no se pudo guardar', err?.message||err));
+    }catch(err){ console.warn('[diagPicking]', err?.message||err); }
+  };
+  const det = document.getElementById('orderDetail');
+  if(!det) return;
+  let abierto = det.classList.contains('mobile-open');
+  new MutationObserver(()=>{
+    const ahora = det.classList.contains('mobile-open');
+    if(ahora === abierto) return;
+    abierto = ahora;
+    if(ahora){
+      if(state.ui.selectedOrderId) guardar({ id: state.ui.selectedOrderId, ts: Date.now(), build: obtenerAppBuildActual() });
+    } else {
+      const v = leer();
+      if(v && sinTerminar(v.id)){
+        registrar({ tipo: 'salida', pedido: v.id, causa: window.__causaSalidaPedido || 'otra', abiertoSeg: Math.round((Date.now() - v.ts)/1000) });
+      }
+      guardar(null);
+    }
+    window.__causaSalidaPedido = null;
+  }).observe(det, { attributes: true, attributeFilter: ['class'] });
+  // Apuntar si la página se oculta con el pedido abierto (pantalla apagada, cambio de app...)
+  document.addEventListener('visibilitychange', ()=>{
+    const v = leer();
+    if(v && document.visibilityState === 'hidden'){ v.ocultoEn = Date.now(); guardar(v); }
+  });
+  let restaurado = false;
+  window.__restaurarPedidoAbierto = function(){
+    if(restaurado) return; restaurado = true;
+    const v = leer();
+    if(!v || !v.id) return;
+    const nav = (performance.getEntriesByType?.('navigation')||[])[0];
+    const datos = { tipo: 'recarga', pedido: v.id, navegacion: nav ? nav.type : null,
+      descartadaPorChrome: !!document.wasDiscarded, buildAntes: v.build || null,
+      ocultoSegAntes: v.ocultoEn ? Math.round((Date.now() - v.ocultoEn)/1000) : null };
+    const reciente = Date.now() - Number(v.ts||0) < 3*3600*1000;
+    if(window.innerWidth <= 600 && reciente && sinTerminar(v.id) && !det.classList.contains('mobile-open')){
+      window.irAPedido(v.id); // vuelve a guardar la clave al abrirse
+      registrar({ ...datos, reabierto: true });
+    } else {
+      guardar(null);
+    }
+  };
+})();
 
 document.querySelectorAll('.subtabs button').forEach(btn=>btn.addEventListener('click', ()=>{
     if(btn.dataset.panel) navegarA(btn.dataset.panel);
@@ -12040,6 +12103,7 @@ $('#clearOrderSearchManualBtn')?.addEventListener('click', ()=>{
   $('#scanInventorySearchBtn')?.addEventListener('click', ()=>{ state.ui.scanTarget='inventorySearch'; openScanner(); });
   $('#mobileBackBtn')?.addEventListener('click', ()=>{
     const det = $('#orderDetail');
+    window.__causaSalidaPedido = 'boton-volver';
     if(det) det.classList.remove('mobile-open');
     // Olvidar qué pedido estaba seleccionado — si no, el escaneo a nivel de página
     // seguiría intentando validar líneas de un pedido que ya no se está viendo.
